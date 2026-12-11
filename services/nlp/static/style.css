@@ -768,3 +768,6 @@ input, select { font: inherit; color: inherit; }
   .search { flex: 1; min-width: 0; }
   .search input { width: 100%; }
 }
+
+.results-table tr.row-muted td { opacity: .5; }
+.journal { display: flex; flex-direction: column; gap: 12px; }

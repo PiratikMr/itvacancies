@@ -20,8 +20,12 @@ DB_URL = f"postgresql+psycopg://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME
 WEB_HOST = os.getenv("WEB_HOST", "0.0.0.0")
 WEB_PORT = int(os.getenv("WEB_PORT", "5000"))
 
-SEMANTIC_MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
+# LaBSE дала лучший AP на разметке навыков (research/REPORT.md, B). Меняется через NLP_MODEL.
+SEMANTIC_MODEL_NAME = os.getenv("NLP_MODEL", "sentence-transformers/LaBSE")
 
+# Каскад: пара проходит, если её принял первый уровень или косинус не ниже порога.
+
+# Веса старой формулы, нужны только research.
 SEMANTIC_WEIGHT = 0.45
 TOKEN_SORT_WEIGHT = 0.25
 WRATIO_WEIGHT = 0.15
@@ -33,6 +37,16 @@ NOISE_PREFIXES = [
     "уверенное знание", "глубокое знание", "базовое знание",
     "понимание", "использование", "применение",
 ]
+
+# Шумовые слова не мешают считать вложенность совпадением.
+GENERIC_TOKENS = frozenset(
+    {w for p in NOISE_PREFIXES for w in p.split()}
+    | {"ооо", "оао", "зао", "пао", "ао", "ип", "нко", "llc", "ltd", "inc", "gmbh", "corp", "co",
+       "группа", "компаний", "компания", "group", "company"}
+)
+
+# Сколько эталонов на кандидата считать точно.
+TOP_K = 10
 
 DIMENSIONS = {
     "skill":           {"label": "Навыки",            "relation_type": "bridge"},
@@ -51,7 +65,7 @@ DIMENSIONS = {
 }
 
 THRESHOLDS_PATH = Path(__file__).parent / "thresholds.json"
-DEFAULT_THRESHOLD = 0.85
+DEFAULT_THRESHOLD = 0.88
 _lock = Lock()
 
 

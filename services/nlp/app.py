@@ -1,8 +1,11 @@
+import dataclasses
+
 from flask import Flask, jsonify, render_template, request
 from sqlalchemy.exc import IntegrityError
 
 import config
 import db_ops
+import lexical
 
 app = Flask(__name__)
 
@@ -90,21 +93,13 @@ def api_match():
 
     matcher = get_matcher()
     matcher.prepare_golden(golden_records)
-
-    cand_names = [name for _, name in candidate_records]
-    c_norms, cand_embeds = matcher.encode_candidates(cand_names)
+    rejected = db_ops.get_rejected_pairs(dim_name)
+    best_matches = matcher.match_all(candidate_records, threshold=threshold, rejected=rejected,
+                                    dimension=dim_name)
 
     grouped: dict[str, dict] = {}
-    total_matches = 0
-    for idx, (cand_id, cand_name) in enumerate(candidate_records):
-        matches = matcher.find_best_matches(
-            cand_name, threshold=threshold,
-            c_norm=c_norms[idx], cand_embed=cand_embeds[idx:idx + 1],
-        )
-        if not matches:
-            continue
-        best = matches[0]
-        total_matches += 1
+    total_matches = len(best_matches)
+    for best in best_matches:
         key = best["golden_name"]
         if key not in grouped:
             grouped[key] = {
@@ -113,11 +108,15 @@ def api_match():
                 "candidates": [],
             }
         grouped[key]["candidates"].append({
-            "id": cand_id,
-            "name": cand_name,
+            "id": best["candidate_id"],
+            "name": best["candidate_name"],
             "score": best["final_score"],
             "sem_score": best["sem_score"],
             "fuzz_score": best["fuzz_score"],
+            "token_sort": best["token_sort"],
+            "jaccard": best["jaccard"],
+            "l1_score": best["l1_score"],
+            "via": best["via"],
         })
 
     for g in grouped.values():
@@ -138,26 +137,79 @@ def api_match():
     })
 
 
+def _pair_payload(items: list[dict]) -> list[dict]:
+    """Пара из интерфейса: id, оценка и её слагаемые (сохраняются в link_decision.features)."""
+    out = []
+    for m in items:
+        feats = {k: m[k] for k in ("sem_score", "l1_score", "via", "token_sort") if m.get(k) is not None}
+        out.append({
+            "candidate_id": m["candidate_id"],
+            "golden_id": m["golden_id"],
+            "score": m.get("score"),
+            "features": feats or None,
+        })
+    return out
+
+
 @app.route("/api/apply", methods=["POST"])
 def api_apply():
     body = request.get_json(force=True)
     dim_name = body.get("dimension")
     merges = body.get("merges", [])
+    rejections = body.get("rejections", [])
 
     if dim_name not in config.DIMENSIONS:
         return jsonify({"ok": False, "error": f"Неизвестное измерение: {dim_name}"}), 400
 
-    if not merges:
-        return jsonify({"ok": False, "error": "Пустой список объединений."}), 400
+    if not merges and not rejections:
+        return jsonify({"ok": False, "error": "Нет решений для сохранения."}), 400
 
     relation_type = config.DIMENSIONS[dim_name]["relation_type"]
+    run_config = {
+        "scheme": "cascade: l1_v1 >= l1.min_score OR cosine >= threshold",
+        "model": config.SEMANTIC_MODEL_NAME,
+        "threshold": body.get("threshold"),
+        "l1": dataclasses.asdict(lexical.SETTINGS.get(dim_name, lexical.Settings())),
+        "top_k": config.TOP_K,
+    }
 
     try:
-        db_ops.apply_normalization_batch(dim_name, relation_type, merges)
+        res = db_ops.apply_decisions(
+            dim_name, relation_type, _pair_payload(merges), _pair_payload(rejections), run_config
+        )
     except Exception as e:
         return jsonify({"ok": False, "error": f"Ошибка при применении: {e}"}), 500
 
-    return jsonify({"ok": True, "applied": len(merges)})
+    return jsonify({"ok": True, **res})
+
+
+@app.route("/api/decisions", methods=["GET"])
+def api_decisions():
+    dim_name = request.args.get("dimension") or None
+    if dim_name is not None and dim_name not in config.DIMENSIONS:
+        return jsonify({"ok": False, "error": f"Неизвестное измерение: {dim_name}"}), 400
+    limit = min(max(_parse_int(request.args.get("limit"), 100), 1), 500)
+    offset = max(_parse_int(request.args.get("offset"), 0), 0)
+    try:
+        rows, total = db_ops.list_decisions(dim_name, limit=limit, offset=offset)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"Ошибка БД: {e}"}), 500
+    return jsonify({"ok": True, "rows": rows, "total": total, "limit": limit, "offset": offset})
+
+
+@app.route("/api/decisions/revert", methods=["POST"])
+def api_decisions_revert():
+    body = request.get_json(force=True)
+    decision_id = _parse_int(body.get("id"))
+    if decision_id is None:
+        return jsonify({"ok": False, "error": "Не указан id."}), 400
+    try:
+        res = db_ops.revert_decision(decision_id)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 409
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"Ошибка при отмене: {e}"}), 500
+    return jsonify({"ok": True, **res})
 
 
 def _parse_int(value, default=None):
@@ -256,6 +308,8 @@ def api_records_delete():
     relation_type = config.DIMENSIONS[dim_name]["relation_type"]
     try:
         deleted = db_ops.delete_records(dim_name, relation_type, ids)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 409
     except Exception as e:
         return jsonify({"ok": False, "error": f"Ошибка при удалении: {e}"}), 500
 

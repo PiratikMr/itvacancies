@@ -265,28 +265,36 @@ function App() {
   };
 
   const apply = async () => {
-    if (!matchData || !selected.size) return;
-    if (!confirm(`Применить ${selected.size} объединений к базе данных? Это действие нельзя отменить.`)) return;
+    if (!matchData || (!selected.size && !removed.size)) return;
+    if (!confirm(`Объединить ${selected.size}, отклонить ${removed.size}?`)) return;
 
+    const pair = (g, c) => ({
+      candidate_id: c.id, golden_id: g.golden_id, score: c.score,
+      sem_score: c.sem_score, fuzz_score: c.fuzz_score, token_sort: c.token_sort, jaccard: c.jaccard,
+      l1_score: c.l1_score, via: c.via,
+    });
     const merges = [];
+    const rejections = [];
     for (const g of matchData.groups) {
       for (const c of g.candidates) {
-        if (selected.has(matchKey(g.golden_id, c.id))) {
-          merges.push({ candidate_id: c.id, golden_id: g.golden_id });
-        }
+        const k = matchKey(g.golden_id, c.id);
+        if (selected.has(k)) merges.push(pair(g, c));
+        else if (removed.has(k)) rejections.push(pair(g, c));
       }
     }
 
-    setLoadingMsg(`Применение ${merges.length} объединений…`);
+    setLoadingMsg(`Сохранение ${merges.length + rejections.length} решений…`);
     setLoading(true);
     try {
       const data = await fetchJSON("/api/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dimension: matchData.dimension, merges }),
+        body: JSON.stringify({
+          dimension: matchData.dimension, threshold: matchData.threshold, merges, rejections,
+        }),
       });
       if (!data.ok) throw new Error(data.error || "unknown");
-      pushToast("success", `Применено ${data.applied} объединений`);
+      pushToast("success", `Объединено ${data.applied}, отклонено ${data.rejected}`);
       resetResults();
       loadDimensions(false);
     } catch (e) {
@@ -335,6 +343,14 @@ function App() {
         >
           <Icon name="database" size={14} /> Справочник
         </button>
+        <button
+          role="tab"
+          aria-selected={mode === "journal"}
+          className={`mode-btn ${mode === "journal" ? "active" : ""}`}
+          onClick={() => switchMode("journal")}
+        >
+          <Icon name="undo" size={14} /> Журнал
+        </button>
       </div>
 
       <nav className="dim-tabs" role="tablist">
@@ -369,6 +385,12 @@ function App() {
 
       {mode === "manage" ? (
         <ManageView
+          dim={dim}
+          pushToast={pushToast}
+          onChanged={() => loadDimensions(false)}
+        />
+      ) : mode === "journal" ? (
+        <JournalView
           dim={dim}
           pushToast={pushToast}
           onChanged={() => loadDimensions(false)}
@@ -507,18 +529,17 @@ function App() {
         </section>
       )}
 
-      {matchData && totalActive > 0 && (
+      {matchData && (totalActive > 0 || removed.size > 0) && (
         <div className="apply-bar">
           <div className="apply-info">
-            <span className="apply-info-label">К применению</span>
+            <span className="apply-info-label">Объединить</span>
             <span className="apply-info-num num">{selected.size}/{totalActive}</span>
-            <span className="apply-info-sub">
-              {selected.size === 1 ? "объединение" : "объединений"}
-            </span>
+            <span className="apply-info-label">Отклонить</span>
+            <span className="apply-info-num num">{removed.size}</span>
           </div>
           <div className="apply-actions">
             <button className="btn btn-ghost" onClick={cancel}>Отмена</button>
-            <button className="btn btn-primary" onClick={apply} disabled={!selected.size}>
+            <button className="btn btn-primary" onClick={apply} disabled={!selected.size && !removed.size}>
               <Icon name="check" /> Применить
             </button>
           </div>
@@ -972,3 +993,111 @@ function ManageView({ dim, pushToast, onChanged }) {
 }
 
 ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+
+
+function JournalView({ dim, pushToast, onChanged }) {
+  const PAGE = 100;
+  const [rows, setRows] = React.useState([]);
+  const [total, setTotal] = React.useState(0);
+  const [offset, setOffset] = React.useState(0);
+  const [busy, setBusy] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    setBusy(true);
+    try {
+      const params = new URLSearchParams({ dimension: dim.name, limit: PAGE, offset });
+      const data = await fetchJSON("/api/decisions?" + params.toString());
+      if (!data.ok) throw new Error(data.error || "unknown");
+      setRows(data.rows);
+      setTotal(data.total);
+    } catch (e) {
+      pushToast("error", "Журнал: " + e.message);
+    } finally {
+      setBusy(false);
+    }
+  }, [dim.name, offset, pushToast]);
+
+  React.useEffect(() => { setOffset(0); }, [dim.name]);
+  React.useEffect(() => { load(); }, [load]);
+
+  const revert = async (r) => {
+    if (!confirm(`Отменить: «${r.candidate_value}» → «${r.target_value}»?`)) return;
+    setBusy(true);
+    try {
+      const data = await fetchJSON("/api/decisions/revert", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: r.decision_id }),
+      });
+      if (!data.ok) throw new Error(data.error || "unknown");
+      pushToast("success", "Отменено");
+      onChanged();
+      await load();
+    } catch (e) {
+      pushToast("error", e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!rows.length) {
+    return (
+      <section className="placeholder">
+        <div className="placeholder-inner">
+          <Icon name="undo" size={28} />
+          <h3>{busy ? "Загрузка…" : "Решений пока нет"}</h3>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="journal">
+      <div className="table-wrap">
+      <table className="results-table">
+        <thead>
+          <tr>
+            <th>Значение</th>
+            <th>Эталон</th>
+            <th>Решение</th>
+            <th className="num">Оценка</th>
+            <th>Дата</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.decision_id} className={`row ${r.reverted_at ? "row-muted" : ""}`}>
+              <td>{r.candidate_value}</td>
+              <td>{r.target_value}</td>
+              <td>{r.reverted_at ? "отменено" : r.decision === "accepted" ? "объединено" : "отклонено"}</td>
+              <td className="num">{r.score != null ? <ScorePill score={r.score} /> : "—"}</td>
+              <td className="num">{r.decided_at?.replace("T", " ")}</td>
+              <td>
+                {!r.reverted_at && (
+                  <button className="btn btn-ghost" onClick={() => revert(r)} disabled={busy}>
+                    <Icon name="undo" size={14} /> Отменить
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      </div>
+      {total > PAGE && (
+        <div className="pager">
+          <button className="btn btn-ghost" disabled={offset === 0 || busy}
+                  onClick={() => setOffset(Math.max(0, offset - PAGE))}>
+            <Icon name="chevronL" size={14} />
+          </button>
+          <span className="num">{offset + 1}–{Math.min(offset + PAGE, total)} из {total}</span>
+          <button className="btn btn-ghost" disabled={offset + PAGE >= total || busy}
+                  onClick={() => setOffset(offset + PAGE)}>
+            <Icon name="chevronR" size={14} />
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
