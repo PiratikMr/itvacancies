@@ -4,7 +4,7 @@ services:
     profiles:
       - tools
     container_name: ${HOST_NLP}
-    mem_limit: 1g
+    mem_limit: 3g   # LaBSE весит около 1.8 ГБ
     ports:
       - "127.0.0.1:${PORT_NLP}:5000"
     environment:
@@ -15,6 +15,9 @@ services:
       DB_NAME: ${PG_DB}
       WEB_HOST: 0.0.0.0
       WEB_PORT: "5000"
+      NLP_MODEL: ${NLP_MODEL:-sentence-transformers/LaBSE}
+      HF_HUB_DISABLE_XET: "1"   # загрузка через Xet зависает
+      HF_HUB_DOWNLOAD_TIMEOUT: "60"
     volumes:
       - ../../services/nlp/thresholds.json:/app/thresholds.json
       - nlp-hf-cache:/cache/huggingface

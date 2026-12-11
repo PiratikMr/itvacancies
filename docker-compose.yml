@@ -8,6 +8,7 @@ include:
   - path: ./deploy/clickhouse/clickhouse.yml
   - path: ./deploy/api/api.yml
   - path: ./deploy/nlp/nlp.yml
+  - path: ./deploy/etl/etl-build.yml
 
 networks:
   data_platform_net:

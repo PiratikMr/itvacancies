@@ -1,0 +1,34 @@
+# Сборка jar-файлов ETL для Airflow (services/etl/**/target/scala-2.13/*-etl.jar).
+# Запускается только явно, обычный `docker compose up` его не трогает:
+#   docker compose --profile build run --rm etl-build                              # jar-файлы
+#   docker compose --profile build run --rm etl-build sbt "Core/test"              # тесты
+# Airflow монтирует services/etl и запускает собранные jar через spark-submit (dags/utils.py).
+services:
+  etl-build:
+    image: sbtscala/scala-sbt:eclipse-temurin-17.0.20_8_1.13.0_2.13.18
+    profiles:
+      - build
+    container_name: etl-build
+    working_dir: /app
+    command: ["sbt", "-Dsbt.server.forcestart=false", "buildAllPlatforms"]
+    volumes:
+      - ../../services/etl:/app
+      - etl-sbt-cache:/root/.cache
+      - etl-ivy-cache:/root/.ivy2
+      - etl-sbt-home:/root/.sbt
+      # PostgresAdapterTest поднимает Postgres через testcontainers — нужен доступ к Docker.
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: "no"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # PostgresAdapterTest поднимает Postgres через testcontainers. Контейнеры теста публикуют
+      # порт на хосте Docker, поэтому из контейнера сборки к ним ходят через host.docker.internal.
+      # Reaper (Ryuk) из контейнера сборки недоступен — отключаем, контейнеры гасит сам testcontainers.
+      TESTCONTAINERS_RYUK_DISABLED: "true"
+      TESTCONTAINERS_HOST_OVERRIDE: "host.docker.internal"
+
+volumes:
+  etl-sbt-cache:
+  etl-ivy-cache:
+  etl-sbt-home:

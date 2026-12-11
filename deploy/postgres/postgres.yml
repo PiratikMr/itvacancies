@@ -23,7 +23,8 @@ services:
   flyway:
     image: flyway/flyway:10
     container_name: flyway
-    command: -connectRetries=10 migrate
+    # V0002 - дамп базы, лежит в db/postgres/dump и не в git: на восстановленной базе его нет в истории.
+    command: -connectRetries=10 -ignoreMigrationPatterns=*:missing migrate
     environment:
       FLYWAY_URL: jdbc:postgresql://${HOST_APP_POSTGRES}:5432/${PG_DB}
       FLYWAY_USER: ${PG_USER}

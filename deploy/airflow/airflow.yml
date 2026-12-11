@@ -47,6 +47,7 @@ x-airflow-common:
     PG_USER: ${PG_USER}
     PG_PASS: ${PG_PASS}
     PG_DB: ${PG_DB}
+    ASH_CODE_VERSION: ${ASH_CODE_VERSION:-}   # пишется в normalization_run.code_version
   volumes:
     - ../../services/orchestration/dags:/opt/airflow/dags
     - ../../services/etl:/opt/airflow/scalaProject
