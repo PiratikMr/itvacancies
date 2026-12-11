@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from pyhocon import ConfigFactory
 
+from alerts import notify_failure
+
 CONFIG_DIR_PATH  = "/opt/airflow/conf"
 DAGS_CONFIG_PATH = f"{CONFIG_DIR_PATH}/dags/common.conf"
 
@@ -13,7 +15,9 @@ ETL_MIN_ROWS = _dags_config.get_int('Dags.ETL.minRows')
 DEFAULT_ARGS = {
     'start_date': pendulum.datetime(2025, 10, 1, 0, 0, 0, tz="Asia/Krasnoyarsk"),
     'email': [_dags_config.get_string('Airflow.email')],
-    'email_on_failure': True,
+    # Письмо о падении с логом отправляет alerts.notify_failure, штатное выключено.
+    'email_on_failure': False,
+    'on_failure_callback': notify_failure,
     'retries': 2,
     'retry_delay': pendulum.duration(minutes=20),
     'execution_timeout': pendulum.duration(minutes=45),
