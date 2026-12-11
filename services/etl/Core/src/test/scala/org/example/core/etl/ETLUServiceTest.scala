@@ -77,7 +77,7 @@ class ETLUServiceTest extends AnyFlatSpec with MockitoSugar with SparkEnv {
     verifyNoInteractions(extractor)
   }
 
-  "ETLUService" should "throw exception when updating without updateLimit" in {
+  "ETLUService" should "do nothing when update part runs without an update policy" in {
     val dbAdapter = mock[DataBaseAdapter]
     val storageAdapter = mock[StorageAdapter]
     val webAdapter = mock[WebAdapter]

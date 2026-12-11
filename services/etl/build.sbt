@@ -91,6 +91,7 @@ lazy val GetMatch = (project in file(s"${platformFolder}GetMatch"))
     assembly / assemblyJarName := "GetMatch-etl.jar"
   )
   .dependsOn(Core)
+  .dependsOn(TestUtils % Test)
 
 
 lazy val HeadHunter = (project in file(s"${platformFolder}HeadHunter"))

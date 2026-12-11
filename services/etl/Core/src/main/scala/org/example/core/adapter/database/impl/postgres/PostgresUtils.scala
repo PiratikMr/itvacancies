@@ -107,6 +107,37 @@ object PostgresUtils extends LazyLogging {
   }
 
 
+  def queryLong(conf: DBConf, sql: String, params: Seq[Any]): Long = {
+    executeInTransaction(conf) { conn =>
+      val stmt = prepare(conn, sql, params)
+      try {
+        val rs = stmt.executeQuery()
+        try {
+          if (!rs.next()) throw new IllegalStateException(s"Запрос не вернул строк: $sql")
+          rs.getLong(1)
+        } finally rs.close()
+      } finally stmt.close()
+    }
+  }
+
+  def execute(conf: DBConf, sql: String, params: Seq[Any]): Unit = {
+    executeInTransaction(conf) { conn =>
+      val stmt = prepare(conn, sql, params)
+      try stmt.executeUpdate() finally stmt.close()
+    }
+  }
+
+  private def prepare(conn: Connection, sql: String, params: Seq[Any]): java.sql.PreparedStatement = {
+    val stmt = conn.prepareStatement(sql)
+    params.zipWithIndex.foreach {
+      case (null, i) => stmt.setNull(i + 1, java.sql.Types.NULL)
+      case (None, i) => stmt.setNull(i + 1, java.sql.Types.NULL)
+      case (Some(v), i) => stmt.setObject(i + 1, v)
+      case (v, i) => stmt.setObject(i + 1, v)
+    }
+    stmt
+  }
+
   private def withStaging[T](conf: DBConf, df: DataFrame)(block: String => T): T = {
     val stagingTable = s"staging_${UUID.randomUUID().toString.replace("-", "")}"
 

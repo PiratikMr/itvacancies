@@ -70,7 +70,9 @@ object StructuresFileParsing {
         numberPenalty = specificConfig.getDouble("numberPenalty"),
         ngramWeight = specificConfig.getDouble("ngramWeight"),
         levenshteinWeight = specificConfig.getDouble("levenshteinWeight"),
-        ngramSize = specificConfig.getInt("ngramSize")
+        ngramSize = specificConfig.getInt("ngramSize"),
+        numberBonus = specificConfig.hasPath("numberBonus") && specificConfig.getBoolean("numberBonus"),
+        shortTokenGuard = !specificConfig.hasPath("shortTokenGuard") || specificConfig.getBoolean("shortTokenGuard")
       )
 
       enumValue -> settings

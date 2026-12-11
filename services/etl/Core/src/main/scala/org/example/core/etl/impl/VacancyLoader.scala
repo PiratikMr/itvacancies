@@ -1,7 +1,7 @@
 package org.example.core.etl.impl
 
 import com.typesafe.scalalogging.LazyLogging
-import org.apache.spark.sql.functions.{col, explode}
+import org.apache.spark.sql.functions.{col, explode, lit}
 import org.apache.spark.sql.{DataFrame, SparkSession}
 import org.example.core.adapter.database.DataBaseAdapter
 import org.example.core.config.database._
@@ -70,7 +70,11 @@ class VacancyLoader(dbAdapter: DataBaseAdapter) extends Loader with LazyLogging 
       )
     }
 
-    result.matchLogs.par.foreach(loadMatchLogHelper(_, returnIds))
+    result.matchLogs.par.foreach(loadMatchLogHelper(_, returnIds, result.runId))
+
+    result.runId.foreach { id =>
+      dbAdapter.execute("UPDATE normalization_run SET finished_at = now() WHERE run_id = ?", Seq(id))
+    }
 
     languagesToWrite.unpersist(blocking = false)
     dfWithId.unpersist(blocking = false)
@@ -93,7 +97,7 @@ class VacancyLoader(dbAdapter: DataBaseAdapter) extends Loader with LazyLogging 
   }
 
 
-  private def loadMatchLogHelper(part: MatchLogPart, returnIds: DataFrame): Unit = {
+  private def loadMatchLogHelper(part: MatchLogPart, returnIds: DataFrame, runId: Option[Long]): Unit = {
     val logDef = part.logDef
 
     val toWrite = part.rows
@@ -102,7 +106,9 @@ class VacancyLoader(dbAdapter: DataBaseAdapter) extends Loader with LazyLogging 
         col(factDef.vacancyId).as(logDef.vacancyId),
         col(NormalizationColumns.MAPPING_ID).as(logDef.mappingId),
         col(NormalizationColumns.RAW_VALUE).as(logDef.rawValue),
-        col(NormalizationColumns.SCORE).as(logDef.score)
+        col(NormalizationColumns.SCORE).as(logDef.score),
+        col(NormalizationColumns.METHOD).as(logDef.method),
+        runId.map(id => lit(id)).getOrElse(lit(null).cast("long")).as(logDef.runId)
       )
       .distinct()
       .cache()

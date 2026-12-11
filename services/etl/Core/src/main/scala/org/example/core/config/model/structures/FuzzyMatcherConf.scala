@@ -10,4 +10,14 @@ case class FuzzyMatcherConf(
     configs(normalizerType)
   }
 
+  /** Веса и пороги справочников в JSON для normalization_run.config. */
+  def toJson: String = configs.toSeq
+    .map { case (t, s) => t.toString.toLowerCase -> s }
+    .sortBy(_._1)
+    .map { case (name, s) =>
+      s""""$name":{"minScoreThreshold":${s.minScoreThreshold},"numberPenalty":${s.numberPenalty},""" +
+        s""""ngramWeight":${s.ngramWeight},"levenshteinWeight":${s.levenshteinWeight},"ngramSize":${s.ngramSize}}"""
+    }
+    .mkString("{", ",", "}")
+
 }

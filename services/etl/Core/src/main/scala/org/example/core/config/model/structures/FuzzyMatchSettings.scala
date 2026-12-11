@@ -6,5 +6,9 @@ case class FuzzyMatchSettings(
                                numberPenalty: Double,
                                ngramWeight: Double,
                                levenshteinWeight: Double,
-                               ngramSize: Int
+                               ngramSize: Int,
+                               // true: совпадение чисел повышает оценку (поведение v0)
+                               numberBonus: Boolean = false,
+                               // true: пары с разными короткими словами не совпадают
+                               shortTokenGuard: Boolean = true
                              )

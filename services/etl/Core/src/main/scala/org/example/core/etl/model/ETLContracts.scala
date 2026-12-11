@@ -7,7 +7,8 @@ import java.sql.Timestamp
 
 case class NormalizationResult(
                                 vacancies: Dataset[NormalizedVacancy],
-                                matchLogs: Seq[MatchLogPart]
+                                matchLogs: Seq[MatchLogPart],
+                                runId: Option[Long] = None
                               )
 
 case class Location(location: Option[String], country: Option[String])

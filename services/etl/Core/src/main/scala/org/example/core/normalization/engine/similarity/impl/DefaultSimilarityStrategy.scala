@@ -16,7 +16,8 @@ class DefaultSimilarityStrategy(settings: FuzzyMatchSettings) extends Similarity
     struct(
       c.as("text"),
       array_distinct(ScoringAlgorithms.buildNGrams(c, settings.ngramSize)).as("ngrams"),
-      ScoringAlgorithms.extractNumbers(c).as("numbers")
+      ScoringAlgorithms.extractNumbers(c).as("numbers"),
+      ScoringAlgorithms.words(c).as("words")
     )
   }
 
@@ -34,10 +35,18 @@ class DefaultSimilarityStrategy(settings: FuzzyMatchSettings) extends Similarity
     val ngramScore = ScoringAlgorithms.nGramScoreFromArrays(g1, g2)
     val rawTextScore = (levScore * settings.levenshteinWeight) + (ngramScore * settings.ngramWeight)
 
-    val numberFactor = ScoringAlgorithms.numberFactorFromArrays(n1, n2)
+    val rawFactor = ScoringAlgorithms.numberFactorFromArrays(n1, n2)
+    // Без numberBonus поправка только штрафует: R = S * (1 + numberPenalty * min(P, 0)).
+    val numberFactor = if (settings.numberBonus) rawFactor else least(rawFactor, lit(0.0))
     val scoreWithPenalty = rawTextScore + (rawTextScore * numberFactor * settings.numberPenalty)
 
-    clamp(scoreWithPenalty)
+    val guarded =
+      if (settings.shortTokenGuard)
+        when(ScoringAlgorithms.shortTokenConflict(s1.getField("words"), s2.getField("words")), lit(0.0))
+          .otherwise(scoreWithPenalty)
+      else scoreWithPenalty
+
+    clamp(guarded)
   }
 
   private def clamp(score: Column): Column = {

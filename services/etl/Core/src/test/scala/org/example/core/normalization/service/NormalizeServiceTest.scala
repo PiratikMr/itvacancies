@@ -126,4 +126,45 @@ class NormalizeServiceTest extends AnyFlatSpec with SparkEnv with MockitoSugar {
     )
   }
 
+
+  it should "persist fuzzy dictionary links and point the match log to them" in {
+    val adapter = mock[DataBaseAdapter]
+    val matcher = mock[FuzzyMatcher]
+    val service = new NormalizeService(spark, adapter, settings, dimDef, mappingDef, Some(matcher), runId = Some(7L))
+
+    val dictionary = Seq((100L, 1000L, "_postgr_", true, 1L))
+      .toDF("id", "mapping_id", "norm_value", "is_canonical", "parent_id")
+    when(adapter.loadQuery(any[SparkSession], any[String])).thenReturn(dictionary)
+
+    val matched = Seq(
+      FuzzyMatch("v1", 100L, 1000L, "PostgreSQL", 1.0, FuzzyMethods.EXACT, "_postgr_"),
+      FuzzyMatch("v2", 100L, 1000L, "Postgress", 0.91, FuzzyMethods.FUZZY_DICT, "_postgress_")
+    ).toDS()
+    when(matcher.execute(any[Dataset[FuzzyCandidate]], any[Dataset[FuzzyDictionary]]))
+      .thenReturn(FuzzyMatcherResult(matched, spark.emptyDataset[FuzzyToCreate], spark.emptyDataset[FuzzyMappingMeta], () => {}))
+
+    when(adapter.saveWithReturn(
+      any[SparkSession], any[DataFrame], eqTo(mappingDef.meta.tableName), any[Seq[String]], any[Seq[String]], any[Option[Seq[String]]]
+    )).thenReturn(Seq((5000L, 100L, "_postgress_")).toDF("mapping_id", "test_id", "mapped_value"))
+
+    val res = service.mapSimple(Seq(
+      NormCandidate("v1", "PostgreSQL", Some("1")), NormCandidate("v2", "Postgress", Some("1"))
+    ).toDS(), withCreate = true)
+
+    val log = res.log.collect().map(r => r.entityId -> (r.mappingId, r.method)).toMap
+    log("v1") shouldBe (1000L, FuzzyMethods.EXACT)
+    log("v2") shouldBe (5000L, FuzzyMethods.FUZZY_DICT)
+
+    val written = org.mockito.ArgumentCaptor.forClass(classOf[DataFrame])
+    verify(adapter, times(1)).saveWithReturn(
+      any[SparkSession], written.capture(), eqTo(mappingDef.meta.tableName), any[Seq[String]], any[Seq[String]], any[Option[Seq[String]]]
+    )
+    val row = written.getValue.collect().head
+    row.getAs[String]("mapped_value") shouldBe "_postgress_"
+    row.getAs[String]("method") shouldBe FuzzyMethods.FUZZY_DICT
+    row.getAs[Long]("run_id") shouldBe 7L
+    row.getAs[Boolean]("is_canonical") shouldBe false
+  }
+
 }
+

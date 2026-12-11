@@ -8,6 +8,8 @@ class MappingDimDef(val entity: String) {
   val isActive = "is_active"
   val origin = "origin"
   val linkScore = "link_score"
+  val method = "method"
+  val runId = "run_id"
 
   val matchLogDef = new MatchLogDef(entity)
 

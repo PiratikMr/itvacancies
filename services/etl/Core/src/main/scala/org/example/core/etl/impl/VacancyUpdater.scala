@@ -14,24 +14,19 @@ class VacancyUpdater(spark: SparkSession, dbAdapter: DataBaseAdapter) extends La
   private val dimPlatformDef = DimPlatformDef
 
 
-  def getActiveVacancies(limit: Int, platformName: String, maxAgeDays: Option[Int] = None): Dataset[String] = {
+  /** Открытые вакансии площадки, от старых к новым. */
+  def getOpenVacancies(limit: Int, platformName: String): Dataset[String] = {
 
     getPlatformId(platformName) match {
       case None =>
         spark.emptyDataset[String]
 
       case Some(id) =>
-        val ageClause = maxAgeDays match {
-          case Some(days) => s"AND ${factDef.publishedAt} < NOW() - INTERVAL '$days days'"
-          case None => ""
-        }
-
         val activeQuery =
           s"""
              |SELECT ${factDef.externalId} as id
              |FROM ${factDef.meta.tableName}
              |WHERE ${factDef.platformId} = $id AND ${factDef.closedAt} IS NULL
-             |$ageClause
              |ORDER BY ${factDef.publishedAt} ASC
              |LIMIT $limit
              |""".stripMargin
@@ -40,7 +35,43 @@ class VacancyUpdater(spark: SparkSession, dbAdapter: DataBaseAdapter) extends La
     }
   }
 
-  def updateVacancies(unActiveIds: Dataset[String], platformName: String): Unit = {
+
+  /** Закрывает до limit вакансий старше maxAgeDays одним запросом; возвращает число строк. */
+  def closeExpiredVacancies(maxAgeDays: Int, limit: Int, platformName: String): Long = {
+
+    getPlatformId(platformName) match {
+      case None => 0L
+
+      case Some(id) =>
+        val closed = dbAdapter.queryLong(
+          s"""
+             |WITH expired AS (
+             |    SELECT ${factDef.vacancyId}
+             |    FROM ${factDef.meta.tableName}
+             |    WHERE ${factDef.platformId} = ? AND ${factDef.closedAt} IS NULL
+             |      AND ${factDef.publishedAt} < NOW() - INTERVAL '$maxAgeDays days'
+             |    ORDER BY ${factDef.publishedAt} ASC
+             |    LIMIT $limit
+             |), updated AS (
+             |    UPDATE ${factDef.meta.tableName} f
+             |    SET ${factDef.closedAt} = NOW()
+             |    FROM expired e
+             |    WHERE f.${factDef.vacancyId} = e.${factDef.vacancyId}
+             |    RETURNING 1
+             |)
+             |SELECT count(*) FROM updated
+             |""".stripMargin,
+          Seq(id)
+        )
+
+        logger.info(s"$platformName: закрыто по возрасту (старше $maxAgeDays дн.) - $closed")
+        closed
+    }
+  }
+
+
+  /** Закрывает вакансии, которые площадка сочла снятыми. */
+  def closeVacancies(unActiveIds: Dataset[String], platformName: String): Unit = {
     if (unActiveIds.isEmpty) {
       logger.info(s"Среди проверенных вакансий платформы $platformName закрытых не найдено")
       return

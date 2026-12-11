@@ -3,7 +3,7 @@ package org.example.core.normalization.engine
 import org.apache.spark.sql.Column
 import org.apache.spark.sql.functions._
 import org.example.SparkEnv
-import org.example.core.normalization.engine.model.{FuzzyCandidate, FuzzyDictionary, FuzzyMatch}
+import org.example.core.normalization.engine.model.{FuzzyCandidate, FuzzyDictionary, FuzzyMatch, FuzzyMethods}
 import org.example.core.normalization.engine.similarity.SimilarityStrategy
 import org.example.core.util.CheckpointSupport._
 import org.scalatest.flatspec.AnyFlatSpec
@@ -58,14 +58,14 @@ class FuzzyMatcherTest extends AnyFlatSpec with SparkEnv with TableDrivenPropert
         "Exact Match",
         Seq(FuzzyCandidate("c1", "java backend", 1L)),
         Seq(FuzzyDictionary(100L, 1000L, "java backend", 1L)),
-        Seq(FuzzyMatch("c1", 100L, 1000L, "java backend", 1.0)),
+        Seq(FuzzyMatch("c1", 100L, 1000L, "java backend", 1.0, FuzzyMethods.EXACT, "java backend")),
         0
       ),
       (
         "Fuzzy Match - Strategy Returns 0.8 Score",
         Seq(FuzzyCandidate("c1", "java backend", 1L)),
         Seq(FuzzyDictionary(100L, 1000L, "java backend!!", 1L)),
-        Seq(FuzzyMatch("c1", 100L, 1000L, "java backend", 0.8)),
+        Seq(FuzzyMatch("c1", 100L, 1000L, "java backend", 0.8, FuzzyMethods.FUZZY_DICT, "java backend")),
         0
       ),
       (

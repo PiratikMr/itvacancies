@@ -1,7 +1,7 @@
 package org.example.core.normalization.impl
 
 import org.apache.spark.sql.functions._
-import org.apache.spark.sql.{Dataset, SparkSession}
+import org.apache.spark.sql.{DataFrame, Dataset, SparkSession}
 import org.example.core.adapter.database.DataBaseAdapter
 import org.example.core.config.database.{DimCountryDef, DimLocationDef, MappingCountryDef, MappingLocationDef}
 import org.example.core.config.model.structures.FuzzyMatchSettings
@@ -17,12 +17,13 @@ import org.example.core.util.CheckpointSupport._
 class HierarchicalNormalizer(spark: SparkSession,
                              dbAdapter: DataBaseAdapter,
                              childSettings: FuzzyMatchSettings,
-                             parentSettings: FuzzyMatchSettings) extends BaseNormalizer {
+                             parentSettings: FuzzyMatchSettings,
+                             runId: Option[Long] = None) extends BaseNormalizer {
 
   import spark.implicits._
 
-  private val countryNormalizeService = new NormalizeService(spark, dbAdapter, parentSettings, DimCountryDef, MappingCountryDef)
-  private val locationNormalizeService = new NormalizeService(spark, dbAdapter, childSettings, DimLocationDef, MappingLocationDef)
+  private val countryNormalizeService = new NormalizeService(spark, dbAdapter, parentSettings, DimCountryDef, MappingCountryDef, runId = runId)
+  private val locationNormalizeService = new NormalizeService(spark, dbAdapter, childSettings, DimLocationDef, MappingLocationDef, runId = runId)
 
   override def process(vacancies: Dataset[Vacancy], withCreate: Boolean): NormalizationOutput = {
     val rawData = vacancies.toDF()
@@ -42,12 +43,18 @@ class HierarchicalNormalizer(spark: SparkSession,
 
     val normalizedCountries = countryNormalizeService.mapSimple(countriesData, withCreate)
 
+    // Площадка может не передать страну (Хабр) или город (GetMatch): страну берём
+    // из известных локаций города, а без города локацией становится страна.
     val locationsData = rawData
-      .join(normalizedCountries.matches.toDF(), col(UNIQUE_ID) === col(ENTITY_ID), "inner")
+      .join(normalizedCountries.matches.toDF(), col(UNIQUE_ID) === col(ENTITY_ID), "left")
+      .join(loadKnownCityCountries(), lower(trim(cityCol)) === col(KNOWN_CITY), "left")
       .select(
         col(VacancyColumns.EXTERNAL_ID).as(ENTITY_ID), // Сразу берем внешний ID
-        col(LOC_STRUCT).getField(VacancyColumns.LOCATION).cast("string").as(RAW_VALUE),
-        col(MAPPED_ID).cast("string").as(PARENT_ID) // ID страны
+        coalesce(
+          nullif(trim(cityCol), lit("")),
+          col(LOC_STRUCT).getField(VacancyColumns.COUNTRY).cast("string")
+        ).as(RAW_VALUE),
+        coalesce(col(MAPPED_ID), col(KNOWN_COUNTRY), lit(UNKNOWN_COUNTRY_ID)).cast("string").as(PARENT_ID)
       ).filter(col(RAW_VALUE).isNotNull).as[NormCandidate]
 
     val normalizedLocations = locationNormalizeService.mapSimple(locationsData, withCreate)
@@ -58,7 +65,8 @@ class HierarchicalNormalizer(spark: SparkSession,
         col(VacancyColumns.EXTERNAL_ID).as(ENTITY_ID),
         col(MAPPING_ID),
         col(RAW_VALUE),
-        col(SCORE)
+        col(SCORE),
+        col(METHOD)
       )
       .distinct()
       .reliableCheckpoint()
@@ -77,10 +85,30 @@ class HierarchicalNormalizer(spark: SparkSession,
       )
     )
   }
+
+  /** Известные пары город-страна для площадок, которые страну не передают. */
+  private def loadKnownCityCountries(): DataFrame =
+    dbAdapter.loadQuery(
+      spark,
+      s"""
+         |SELECT lower(trim(${DimLocationDef.entityName})) as $KNOWN_CITY,
+         |       min(${DimLocationDef.parentId.get}) as $KNOWN_COUNTRY
+         |FROM ${DimLocationDef.meta.tableName}
+         |WHERE ${DimLocationDef.parentId.get} <> $UNKNOWN_COUNTRY_ID
+         |GROUP BY 1
+         |HAVING count(DISTINCT ${DimLocationDef.parentId.get}) = 1
+         |""".stripMargin
+    )
 }
 
 object HierarchicalNormalizer {
   private val POS = "pos"
   private val LOC_STRUCT = "loc_struct"
   private val UNIQUE_ID = "uniqueId"
+  private val KNOWN_CITY = "known_city_key"
+  private val KNOWN_COUNTRY = "known_country_id"
+  private val UNKNOWN_COUNTRY_ID = 0L
+
+  /** Город из локации площадки; null, если города нет. */
+  private def cityCol = col(LOC_STRUCT).getField(VacancyColumns.LOCATION).cast("string")
 }

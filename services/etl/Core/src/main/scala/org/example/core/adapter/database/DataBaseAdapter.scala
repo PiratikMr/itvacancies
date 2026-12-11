@@ -37,4 +37,10 @@ trait DataBaseAdapter {
                       updates: Option[Seq[String]] = None
                     ): DataFrame
 
+
+  /** Команда, возвращающая одно число. */
+  def queryLong(sql: String, params: Seq[Any] = Seq.empty): Long
+
+  def execute(sql: String, params: Seq[Any] = Seq.empty): Unit
+
 }

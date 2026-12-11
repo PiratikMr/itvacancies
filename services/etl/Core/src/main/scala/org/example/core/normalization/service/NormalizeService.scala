@@ -6,7 +6,7 @@ import org.example.core.adapter.database.DataBaseAdapter
 import org.example.core.config.database.{DimDef, MappingDimDef, MappingOrigin}
 import org.example.core.config.model.structures.FuzzyMatchSettings
 import org.example.core.normalization.engine.FuzzyMatcher
-import org.example.core.normalization.engine.model.{FuzzyCandidate, FuzzyColumns, FuzzyDictionary, FuzzyMappingMeta, FuzzyMatch}
+import org.example.core.normalization.engine.model.{FuzzyCandidate, FuzzyColumns, FuzzyDictionary, FuzzyMappingMeta, FuzzyMatch, FuzzyMethods}
 import org.example.core.normalization.model._
 import org.example.core.normalization.service.NormalizeService._
 import org.example.core.util.CheckpointSupport._
@@ -17,7 +17,8 @@ class NormalizeService(
                         settings: FuzzyMatchSettings,
                         dimDef: DimDef,
                         mappingDef: MappingDimDef,
-                        fuzzyMatcherOpt: Option[FuzzyMatcher] = None
+                        fuzzyMatcherOpt: Option[FuzzyMatcher] = None,
+                        runId: Option[Long] = None
                       ) {
 
   import spark.implicits._
@@ -64,7 +65,9 @@ class NormalizeService(
         col(s"map.${FuzzyColumns.NORM_VALUE}").as(mappingDef.mappedValue),
         col(s"map.${FuzzyColumns.IS_CANONICAL}").as(mappingDef.isCanonical),
         col(s"map.${FuzzyColumns.LINK_SCORE}").as(mappingDef.linkScore),
-        lit(MappingOrigin.ETL).as(mappingDef.origin)
+        lit(MappingOrigin.ETL).as(mappingDef.origin),
+        col(s"map.${FuzzyColumns.METHOD}").as(mappingDef.method),
+        runIdCol.as(mappingDef.runId)
       )
 
     dbAdapter.saveWithReturn(
@@ -141,7 +144,8 @@ class NormalizeService(
         col(FuzzyColumns.ENTITY_ID).as(NormalizationColumns.ENTITY_ID),
         col(FuzzyColumns.MAPPING_ID).as(NormalizationColumns.MAPPING_ID),
         col(FuzzyColumns.RAW_VALUE).as(NormalizationColumns.RAW_VALUE),
-        col(FuzzyColumns.SCORE).as(NormalizationColumns.SCORE)
+        col(FuzzyColumns.SCORE).as(NormalizationColumns.SCORE),
+        col(FuzzyColumns.METHOD).as(NormalizationColumns.METHOD)
       )
       .distinct()
       .as[MatchLogRow]
@@ -183,8 +187,18 @@ class NormalizeService(
     )
 
 
-    if (!withCreate || fuzzyRes.toCreate.isEmpty) {
+    if (!withCreate) {
       val res = buildResult(fuzzyRes.matched)
+      fuzzyRes.clearCache()
+      fullMappingTable.unpersist(blocking = false)
+      return res
+    }
+
+    val matchedWithLinks = persistFuzzyDictLinks(fuzzyRes.matched).cache()
+
+    if (fuzzyRes.toCreate.isEmpty) {
+      val res = buildResult(matchedWithLinks)
+      matchedWithLinks.unpersist(blocking = false)
       fuzzyRes.clearCache()
       fullMappingTable.unpersist(blocking = false)
       return res
@@ -217,10 +231,12 @@ class NormalizeService(
         col(s"dim.$mappedId").as(FuzzyColumns.DICT_ID),
         col(s"map.$mappingIdCol").as(FuzzyColumns.MAPPING_ID),
         col(s"create.${FuzzyColumns.RAW_VALUE}").as(FuzzyColumns.RAW_VALUE),
-        col(s"create.${FuzzyColumns.SCORE}").as(FuzzyColumns.SCORE)
+        col(s"create.${FuzzyColumns.SCORE}").as(FuzzyColumns.SCORE),
+        col(s"create.${FuzzyColumns.METHOD}").as(FuzzyColumns.METHOD),
+        col(s"create.${FuzzyColumns.NORM_VALUE}").as(FuzzyColumns.NORM_VALUE)
       )
 
-    val allMatches = fuzzyRes.matched.toDF()
+    val allMatches = matchedWithLinks.toDF()
       .unionByName(createdMatches)
       .as[FuzzyMatch]
 
@@ -231,9 +247,58 @@ class NormalizeService(
     toCreateDf.unpersist(blocking = false)
     reloadedDims.unpersist(blocking = false)
     savedMappings.unpersist(blocking = false)
+    matchedWithLinks.unpersist(blocking = false)
 
     res
   }
+
+
+  /** Нечёткое совпадение пишется связью fuzzy_dict, дальше находится точным поиском. */
+  private def persistFuzzyDictLinks(matched: Dataset[FuzzyMatch]): Dataset[FuzzyMatch] = {
+    val fuzzy = matched.filter(col(FuzzyColumns.METHOD) === FuzzyMethods.FUZZY_DICT)
+    if (fuzzy.isEmpty) return matched
+
+    val toWrite = fuzzy.toDF()
+      .groupBy(col(FuzzyColumns.DICT_ID), col(FuzzyColumns.NORM_VALUE))
+      .agg(max(col(FuzzyColumns.SCORE)).as(FuzzyColumns.SCORE))
+      .select(
+        col(FuzzyColumns.DICT_ID).as(mappingDef.entityId),
+        col(FuzzyColumns.NORM_VALUE).as(mappingDef.mappedValue),
+        lit(false).as(mappingDef.isCanonical),
+        col(FuzzyColumns.SCORE).cast("float").as(mappingDef.linkScore),
+        lit(MappingOrigin.ETL).as(mappingDef.origin),
+        lit(FuzzyMethods.FUZZY_DICT).as(mappingDef.method),
+        runIdCol.as(mappingDef.runId)
+      )
+
+    val saved = dbAdapter.saveWithReturn(
+      spark = spark,
+      df = toWrite,
+      targetTable = mappingDef.meta.tableName,
+      returns = Seq(mappingDef.mappingId, mappingDef.entityId, mappingDef.mappedValue),
+      conflicts = mappingDef.meta.conflictKeys
+    )
+
+    val fuzzyLinked = fuzzy.toDF().alias("m")
+      .join(saved.alias("s"),
+        col(s"m.${FuzzyColumns.DICT_ID}") === col(s"s.${mappingDef.entityId}") &&
+          col(s"m.${FuzzyColumns.NORM_VALUE}") === col(s"s.${mappingDef.mappedValue}"))
+      .select(
+        col(s"m.${FuzzyColumns.ENTITY_ID}"),
+        col(s"m.${FuzzyColumns.DICT_ID}"),
+        col(s"s.${mappingDef.mappingId}").as(FuzzyColumns.MAPPING_ID),
+        col(s"m.${FuzzyColumns.RAW_VALUE}"),
+        col(s"m.${FuzzyColumns.SCORE}"),
+        col(s"m.${FuzzyColumns.METHOD}"),
+        col(s"m.${FuzzyColumns.NORM_VALUE}")
+      )
+
+    matched.filter(col(FuzzyColumns.METHOD) =!= FuzzyMethods.FUZZY_DICT).toDF()
+      .unionByName(fuzzyLinked)
+      .as[FuzzyMatch]
+  }
+
+  private def runIdCol = runId.map(id => lit(id)).getOrElse(lit(null).cast("long"))
 
 }
 

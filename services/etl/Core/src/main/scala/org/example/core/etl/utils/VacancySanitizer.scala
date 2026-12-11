@@ -18,8 +18,11 @@ object VacancySanitizer {
   }
 
 
+  // «/» делит значение только с пробелами вокруг: CI/CD и TCP/IP остаются целыми.
+  val SkillSeparators: String = """[,\\;•]|\s+/\s+"""
+
   private def transformSkills(skills: Column): Column = {
-    val regex = """[,/\\;•]"""
+    val regex = SkillSeparators
 
     array_distinct(
       filter(

@@ -3,7 +3,7 @@ package org.example.core.normalization.engine
 import org.apache.spark.sql.functions.col
 import org.apache.spark.sql.{Dataset, SparkSession}
 import org.example.core.normalization.engine.model.FuzzyColumns._
-import org.example.core.normalization.engine.model.{FuzzyCandidate, FuzzyDictionary, FuzzyMatch, FuzzyScores}
+import org.example.core.normalization.engine.model.{FuzzyCandidate, FuzzyDictionary, FuzzyMatch, FuzzyMethods, FuzzyScores}
 import org.example.core.normalization.engine.similarity.SimilarityStrategy
 
 class BroadcastTagExtractor(
@@ -58,12 +58,12 @@ class BroadcastTagExtractor(
               val sortedChunkKey = chunk.sorted.mkString(" ")
               localDict
                 .getOrElse(sortedChunkKey, Array.empty[(Long, Long)])
-                .map { case (dictId, mappingId) => (dictId, mappingId, chunk.mkString(" ")) }
+                .map { case (dictId, mappingId) => (dictId, mappingId, chunk.mkString(" "), sortedChunkKey) }
             }
           }.toSet
 
-          matchedTags.map { case (dictId, mappingId, matchedText) =>
-            FuzzyMatch(entityId, dictId, mappingId, matchedText, FuzzyScores.EXACT)
+          matchedTags.map { case (dictId, mappingId, matchedText, normKey) =>
+            FuzzyMatch(entityId, dictId, mappingId, matchedText, FuzzyScores.EXACT, FuzzyMethods.TAG_EXTRACT, normKey)
           }
         }
       }

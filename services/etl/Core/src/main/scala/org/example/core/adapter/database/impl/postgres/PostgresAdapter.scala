@@ -31,4 +31,12 @@ class PostgresAdapter(conf: DBConf) extends DataBaseAdapter with LazyLogging {
     logger.debug(s"PostgresAdapter: вызов saveWithReturn для таблицы $targetTable")
     PostgresUtils.saveWithReturn(spark, conf, df, targetTable, returns, conflicts, updates)
   }
+
+  override def queryLong(sql: String, params: Seq[Any] = Seq.empty): Long = {
+    PostgresUtils.queryLong(conf, sql, params)
+  }
+
+  override def execute(sql: String, params: Seq[Any] = Seq.empty): Unit = {
+    PostgresUtils.execute(conf, sql, params)
+  }
 }

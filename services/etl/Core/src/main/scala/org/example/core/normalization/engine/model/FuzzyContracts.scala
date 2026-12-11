@@ -18,7 +18,9 @@ case class FuzzyMatch(
                        dictId: Long,
                        mappingId: Long,
                        rawValue: String,
-                       score: Double
+                       score: Double,
+                       method: String = FuzzyMethods.EXACT,
+                       normValue: String = null
                      )
 
 case class FuzzyToCreate(
@@ -27,7 +29,8 @@ case class FuzzyToCreate(
                           rawValue: String,
                           normValue: String,
                           parentId: Long,
-                          score: Double
+                          score: Double,
+                          method: String = FuzzyMethods.SELF_MEMBER
                         )
 
 case class FuzzyMappingMeta(
@@ -35,7 +38,8 @@ case class FuzzyMappingMeta(
                              normValue: String,
                              isCanonical: Boolean,
                              parentId: Long,
-                             linkScore: Double
+                             linkScore: Double,
+                             method: String = FuzzyMethods.SELF_MEMBER
                            )
 
 object FuzzyColumns {
@@ -50,6 +54,16 @@ object FuzzyColumns {
   val LINK_SCORE = "linkScore"
 
   val IS_CANONICAL = "isCanonical"
+  val METHOD = "method"
+}
+
+/** Как получена связь; значения совпадают с check-ограничениями mapping_dim_* / match_log_*. */
+object FuzzyMethods {
+  val EXACT = "exact"
+  val FUZZY_DICT = "fuzzy_dict"
+  val SELF_HUB = "self_hub"
+  val SELF_MEMBER = "self_member"
+  val TAG_EXTRACT = "tag_extract"
 }
 
 object FuzzyScores {

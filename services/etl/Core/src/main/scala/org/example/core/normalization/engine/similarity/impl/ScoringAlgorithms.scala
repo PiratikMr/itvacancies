@@ -51,4 +51,22 @@ object ScoringAlgorithms {
         (lit(2.0) * intersection / union) - lit(1.0)
       })
   }
+
+  /** Слова нормализованной строки без служебных «_»: «_плк_ _программирован_» → [плк, программирован]. */
+  def words(c: Column): Column = {
+    filter(transform(split(c, " "), w => regexp_replace(w, "_", "")), w => length(w) > 0)
+  }
+
+  /**
+   * У каждой строки есть своё короткое (≤ 4) нечисловое слово, и все такие пары слов различаются
+   * минимум на 2 правки: «плк»/«плис», «пцо»/«ос», «b»/«web». Опечатка «adod»/«adob» конфликтом не считается.
+   */
+  def shortTokenConflict(w1: Column, w2: Column, maxLen: Int = 4): Column = {
+    def own(a: Column, b: Column) =
+      filter(array_except(a, b), w => length(w) <= maxLen && !w.rlike("^[0-9]+$"))
+
+    val d1 = own(w1, w2)
+    val d2 = own(w2, w1)
+    size(d1) > 0 && size(d2) > 0 && forall(d1, x => forall(d2, y => levenshtein(x, y) >= 2))
+  }
 }

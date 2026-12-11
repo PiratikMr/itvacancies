@@ -17,6 +17,16 @@ class NormalizationOrchestrator(spark: SparkSession,
 
   import spark.implicits._
 
+  /** Запуск нормализации: номер попадает в mapping_dim_* и match_log_* (провенанс связей). */
+  private def startRun(ds: Dataset[Vacancy]): Option[Long] = {
+    val platforms = ds.select(col(VacancyColumns.PLATFORM)).distinct().as[String].collect().sorted.mkString(",")
+    Some(dbAdapter.queryLong(
+      """INSERT INTO normalization_run (component, platform, code_version, config)
+        |VALUES ('etl', ?, ?, CAST(? AS jsonb)) RETURNING run_id""".stripMargin,
+      Seq(platforms, sys.env.get("ASH_CODE_VERSION").orNull, conf.toJson)
+    ))
+  }
+
   def normalize(tasks: Seq[NormalizationTask], ds: Dataset[Vacancy]): NormalizationResult = {
 
     val initialDf = ds.toDF()
@@ -29,8 +39,10 @@ class NormalizationOrchestrator(spark: SparkSession,
       return NormalizationResult(buildFinalContract(initialDf), Seq.empty)
     }
 
+    val runId = startRun(ds)
+
     val outputs: Seq[NormalizationOutput] = tasks.map { task =>
-      NormalizerFactory.createCommand(task, spark, dbAdapter, conf).execute(ds)
+      NormalizerFactory.createCommand(task, spark, dbAdapter, conf, runId).execute(ds)
     }
 
     val mappingDfs: Seq[DataFrame] = outputs.map(
@@ -47,7 +59,7 @@ class NormalizationOrchestrator(spark: SparkSession,
 
     val enrichedDf = initialDf.join(combinedMappings, Seq(VacancyColumns.EXTERNAL_ID), "left")
 
-    NormalizationResult(buildFinalContract(enrichedDf), matchLogs)
+    NormalizationResult(buildFinalContract(enrichedDf), matchLogs, runId)
   }
 
   private def buildFinalContract(enrichedDf: DataFrame): Dataset[NormalizedVacancy] = {

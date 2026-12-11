@@ -48,17 +48,21 @@ class ETLUService(
     )
   }
 
-  private def update(extractor: Extractor, updateLimit: Int, platformName: String, maxAgeDays: Option[Int]): Unit = {
+  private def runUpdate(policy: UpdatePolicy, extractor: Extractor, platformName: String): Unit = policy match {
 
-    val activeIds = vacancyUpdater.getActiveVacancies(updateLimit, platformName, maxAgeDays)
-      .reliableCheckpoint()
+    case UpdatePolicy.CheckLiveness(limit) =>
+      val activeIds = vacancyUpdater.getOpenVacancies(limit, platformName)
+        .reliableCheckpoint()
 
-    val unActiveIds = extractor.filterActiveVacancies(spark, activeIds, webAdapter)
-      .reliableCheckpoint()
+      val unActiveIds = extractor.filterActiveVacancies(spark, activeIds, webAdapter)
+        .reliableCheckpoint()
 
-    saveLiveness(activeIds, unActiveIds, platformName)
+      saveLiveness(activeIds, unActiveIds, platformName)
 
-    vacancyUpdater.updateVacancies(unActiveIds, platformName)
+      vacancyUpdater.closeVacancies(unActiveIds, platformName)
+
+    case UpdatePolicy.ExpireAfter(days, limit) =>
+      vacancyUpdater.closeExpiredVacancies(days, limit, platformName)
   }
 
 
@@ -83,8 +87,7 @@ class ETLUService(
            extractor: Extractor,
            transformer: Transformer,
            loader: Option[Loader] = None,
-           updateLimit: Option[Int] = None,
-           updateMaxAgeDays: Option[Int] = None,
+           update: Option[UpdatePolicy] = None,
            platformName: String,
            folderName: String = "Vacancies"
          ): Unit = {
@@ -98,10 +101,10 @@ class ETLUService(
         loader.getOrElse(new VacancyLoader(dbAdapter)).load(spark, df)
 
       case Success(Update) =>
-        updateLimit match {
-          case Some(limit) => update(extractor, limit, platformName, updateMaxAgeDays)
+        update match {
+          case Some(policy) => runUpdate(policy, extractor, platformName)
           case None =>
-            logger.error("Ошибка запуска ETL: Не передан updateLimit для процесса Update")
+            logger.error("Ошибка запуска ETL: для процесса Update не передана политика обновления")
         }
 
       case Failure(e) =>

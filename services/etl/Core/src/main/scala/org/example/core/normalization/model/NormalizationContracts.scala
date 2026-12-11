@@ -10,6 +10,7 @@ object NormalizationColumns {
   val MAPPING_ID = "mappingId"
   val SCORE = "score"
   val PARENT_ID = "parentId"
+  val METHOD = "method"
 }
 
 case class NormCandidate(
@@ -27,7 +28,8 @@ case class MatchLogRow(
                         entityId: String,
                         mappingId: Long,
                         rawValue: String,
-                        score: Double
+                        score: Double,
+                        method: String
                       )
 
 case class NormalizeResult(

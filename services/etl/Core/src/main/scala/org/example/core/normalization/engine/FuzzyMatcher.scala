@@ -51,7 +51,8 @@ class FuzzyMatcher(
         col(RAW_VALUE),
         col(DICT_ID),
         col(MAPPING_ID),
-        lit(FuzzyScores.EXACT).as(SCORE)
+        lit(FuzzyScores.EXACT).as(SCORE),
+        lit(FuzzyMethods.EXACT).as(METHOD)
       )
 
     val candidatesForFuzzy = candidatesDf.join(exactMatches, Seq(ENTITY_ID, NORM_VALUE), "left_anti")
@@ -105,12 +106,14 @@ class FuzzyMatcher(
         remainingCandidates.select(ENTITY_ID, RAW_VALUE, NORM_VALUE, PARENT_ID),
         Seq(ENTITY_ID, NORM_VALUE, PARENT_ID)
       )
-      .select(ENTITY_ID, HUB_VALUE, RAW_VALUE, NORM_VALUE, PARENT_ID, SCORE)
+      .withColumn(METHOD, selfMethod)
+      .select(ENTITY_ID, HUB_VALUE, RAW_VALUE, NORM_VALUE, PARENT_ID, SCORE, METHOD)
       .distinct()
       .as[FuzzyToCreate]
 
     val newMappingData = selfMatches
-      .select(col(HUB_VALUE), col(NORM_VALUE), col(IS_CANONICAL), col(PARENT_ID), col(SCORE).as(LINK_SCORE))
+      .select(col(HUB_VALUE), col(NORM_VALUE), col(IS_CANONICAL), col(PARENT_ID), col(SCORE).as(LINK_SCORE),
+        selfMethod.as(METHOD))
       .distinct()
       .as[FuzzyMappingMeta]
 
@@ -140,7 +143,9 @@ class FuzzyMatcher(
         $"c.$RAW_VALUE",
         $"d.$DICT_ID",
         $"d.$MAPPING_ID",
-        col(SCORE)
+        col(SCORE),
+        lit(FuzzyMethods.FUZZY_DICT).as(METHOD),
+        $"c.$NORM_VALUE".as(NORM_VALUE)
       )
       .distinct()
   }
@@ -287,11 +292,15 @@ object FuzzyMatcher {
   private val NORM_STRUCT = "normStruct"
 
   import org.apache.spark.sql.Column
-  import org.apache.spark.sql.functions.col
+  import org.apache.spark.sql.functions.{col, lit, when}
   import org.example.core.normalization.engine.model.FuzzyColumns._
 
   private val matchColumns: Seq[Column] =
-    Seq(ENTITY_ID, DICT_ID, MAPPING_ID, RAW_VALUE, SCORE).map(col)
+    Seq(ENTITY_ID, DICT_ID, MAPPING_ID, RAW_VALUE, SCORE, METHOD, NORM_VALUE).map(col)
+
+  /** Эталон новой группы или её участник (см. filterAndFinalRank). */
+  private def selfMethod: Column =
+    when(col(IS_CANONICAL), lit(FuzzyMethods.SELF_HUB)).otherwise(lit(FuzzyMethods.SELF_MEMBER))
 
   private val A_RAW    = s"A_$RAW_VALUE"
   private val A_NORM   = s"A_$NORM_VALUE"

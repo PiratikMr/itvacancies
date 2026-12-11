@@ -2,7 +2,7 @@ package org.example.core.normalization.engine
 
 import org.apache.spark.sql.{Column, Dataset}
 import org.example.SparkEnv
-import org.example.core.normalization.engine.model.{FuzzyCandidate, FuzzyDictionary, FuzzyMatch, FuzzyScores}
+import org.example.core.normalization.engine.model.{FuzzyMethods, FuzzyCandidate, FuzzyDictionary, FuzzyMatch, FuzzyScores}
 import org.example.core.normalization.engine.similarity.SimilarityStrategy
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -29,7 +29,8 @@ class BroadcastTagExtractorTest extends AnyFlatSpec with Matchers with SparkEnv 
   }
 
   private def tag(entityId: String, dictId: Long, matchedText: String): FuzzyMatch =
-    FuzzyMatch(entityId, dictId, dictId * MappingIdFactor, matchedText, FuzzyScores.EXACT)
+    FuzzyMatch(entityId, dictId, dictId * MappingIdFactor, matchedText, FuzzyScores.EXACT,
+      FuzzyMethods.TAG_EXTRACT, matchedText.split(" ").sorted.mkString(" "))
 
   private def buildCand(data: Seq[(String, String)]): Dataset[FuzzyCandidate] = {
     data.map { case (entityId, rawVal) => FuzzyCandidate(entityId, rawVal, -1L) }.toDS()

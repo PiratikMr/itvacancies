@@ -16,12 +16,13 @@ import org.example.core.util.CheckpointSupport._
 class LanguageNormalizer(spark: SparkSession,
                          dbAdapter: DataBaseAdapter,
                          languageSettings: FuzzyMatchSettings,
-                         levelSettings: FuzzyMatchSettings) extends BaseNormalizer {
+                         levelSettings: FuzzyMatchSettings,
+                         runId: Option[Long] = None) extends BaseNormalizer {
 
   import spark.implicits._
 
-  private val languageNormalizeService = new NormalizeService(spark, dbAdapter, languageSettings, DimLanguageDef, MappingLanguageDef)
-  private val levelNormalizeService = new NormalizeService(spark, dbAdapter, levelSettings, DimLanguageLevelDef, MappingLanguageLevelDef)
+  private val languageNormalizeService = new NormalizeService(spark, dbAdapter, languageSettings, DimLanguageDef, MappingLanguageDef, runId = runId)
+  private val levelNormalizeService = new NormalizeService(spark, dbAdapter, levelSettings, DimLanguageLevelDef, MappingLanguageLevelDef, runId = runId)
 
   override def process(vacancies: Dataset[Vacancy], withCreate: Boolean): NormalizationOutput = {
 
@@ -91,7 +92,8 @@ class LanguageNormalizer(spark: SparkSession,
         col(VacancyColumns.EXTERNAL_ID).as(ENTITY_ID),
         col(MAPPING_ID),
         col(RAW_VALUE),
-        col(SCORE)
+        col(SCORE),
+        col(METHOD)
       )
       .distinct()
       .reliableCheckpoint()
