@@ -8,3 +8,7 @@ ssl/
 db/postgres/dump/*.sql*
 
 .venv/
+
+# research: стенд пока вне git
+research/
+*.zip
