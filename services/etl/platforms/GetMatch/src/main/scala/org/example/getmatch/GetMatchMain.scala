@@ -4,7 +4,7 @@ import org.example.core.adapter.database.impl.postgres.PostgresAdapter
 import org.example.core.adapter.storage.impl.hdfs.HDFSAdapter
 import org.example.core.adapter.web.impl.sttp.STTPAdapter
 import org.example.core.config.model.structures.SparkConf
-import org.example.core.etl.ETLUService
+import org.example.core.etl.{ETLUService, UpdatePolicy}
 import org.example.core.util.SparkJob
 import org.example.getmatch.config.{GetMatchArgsLoader, GetMatchFileLoader}
 import org.example.getmatch.implement.{GetMatchExtractor, GetMatchTransformer}
@@ -45,7 +45,7 @@ object GetMatchMain extends App with SparkJob {
     argsConfig.common.etlPart,
     extractor = extractor,
     transformer = transformer,
-    updateLimit = Some(fileConfig.common.updateLimit),
+    update = Some(UpdatePolicy.CheckLiveness(fileConfig.common.updateLimit)),
     platformName = fileConfig.structures.fsConf.platform
   )
 

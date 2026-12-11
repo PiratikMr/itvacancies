@@ -4,6 +4,7 @@ import org.apache.spark.sql.{Dataset, SparkSession}
 import org.example.core.adapter.web.WebAdapter
 import org.example.core.etl.Extractor
 
+/** Листинг отдаёт JSON: /vacancies/{page}?format=json, по 100 вакансий. */
 class GeekJobExtractor(apiBaseUrl: String,
                        pageLimit: Int,
                        netPartition: Int,
@@ -13,43 +14,13 @@ class GeekJobExtractor(apiBaseUrl: String,
 
     import spark.implicits._
 
-    val _apiBaseUrl = apiBaseUrl
-
-    val firstPageContent: String = webAdapter.readBodyOrThrow(GeekJobExtractor.pageURL(_apiBaseUrl, 1))
-
-    val pageURLs: Dataset[String] = {
-      val totalPages: Int = """<small>страниц (\d+)</small>""".r.findFirstMatchIn(firstPageContent).get.group(1).toInt
-      val pagesToProcess: Int = math.min(totalPages, pageLimit)
-
-      (2 to pagesToProcess).map(page => GeekJobExtractor.pageURL(_apiBaseUrl, page))
-    }.toDS
-
-    val vacancyIDs: Dataset[String] = pageURLs.repartition(netPartition)
-      .mapPartitions(part => part.flatMap(url => {
-        webAdapter.readBodyOrNone(url) match {
-          case Some(body) => """/vacancy/([a-z0-9]{24})""".r.findAllMatchIn(body).map(_.group(1))
-          case None => None
-        }
-      })).dropDuplicates()
-
-
-    vacancyIDs.mapPartitions(part => part.flatMap(id => {
-      webAdapter.readBodyOrNone(GeekJobExtractor.vacURL(_apiBaseUrl, id)) match {
-        case Some(body) =>
-          val start: Int = body.indexOf("""<article class="row vacancy">""")
-          if (start == -1) None
-          else {
-            val bodyEnd: String = "</article>"
-            val endIdx: Int = body.indexOf(bodyEnd, start)
-            if (endIdx == -1) None
-            else Some(id + body.substring(start, endIdx + bodyEnd.length).replace("\n", ""))
-          }
-        case None => None
-      }
-    })).repartition(rawPartitions)
-
+    spark.createDataset((1 to pageLimit).map(page => GeekJobExtractor.listURL(apiBaseUrl, page)))
+      .repartition(netPartition)
+      .mapPartitions(part => part.flatMap(url => webAdapter.readBodyOrNone(url)))
+      .repartition(rawPartitions)
   }
 
+  /** Снятая вакансия содержит пометку "перемещена в архив". */
   override def filterActiveVacancies(spark: SparkSession, activeIds: Dataset[String], webAdapter: WebAdapter): Dataset[String] = {
     import spark.implicits._
 
@@ -66,7 +37,7 @@ class GeekJobExtractor(apiBaseUrl: String,
 
 private object GeekJobExtractor {
 
-  private def pageURL(apiBaseUrl: String, page: Int): String = s"$apiBaseUrl/vacancies/$page"
+  private def listURL(apiBaseUrl: String, page: Int): String = s"$apiBaseUrl/vacancies/$page?format=json"
 
   private def vacURL(apiBaseUrl: String, code: String): String = s"$apiBaseUrl/vacancy/$code"
 }

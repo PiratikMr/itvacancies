@@ -2,7 +2,7 @@ package org.example.getmatch.implement
 
 import org.apache.spark.sql.functions._
 import org.apache.spark.sql.types._
-import org.apache.spark.sql.{DataFrame, Dataset, SparkSession, functions}
+import org.apache.spark.sql.{Column, DataFrame, Dataset, SparkSession, functions}
 import org.example.core.adapter.database.DataBaseAdapter
 import org.example.core.config.model.structures.FuzzyMatcherConf
 import org.example.core.etl.model.{NormalizationResult, Vacancy, VacancyColumns}
@@ -45,15 +45,16 @@ class GetMatchTransformer(dbAdapter: DataBaseAdapter,
 
       array(col("seniority")).as(VacancyColumns.GRADES),
 
-      array_remove(
-        array(
-          when(col("remote_options").isNotNull, lit("Удаленная работа"))
-            .otherwise(lit(null)),
-          when(col("office_options").isNotNull, lit("Полный день"))
-            .otherwise(lit(null))
-        ),
-        null
-      ).as(VacancyColumns.SCHEDULES),
+      // array_remove с null в Spark не работает, поэтому график раньше не заполнялся.
+      when(col("remote_options").isNotNull || col("office_options").isNotNull,
+        filter(
+          array(
+            when(col("remote_options").isNotNull, lit("Удаленная работа")),
+            when(col("office_options").isNotNull, lit("Полный день"))
+          ),
+          x => x.isNotNull
+        )
+      ).otherwise(newSchedules).as(VacancyColumns.SCHEDULES),
       typedLit(Seq.empty[String]).as(VacancyColumns.EMPLOYMENTS),
       typedLit(Seq.empty[String]).as(VacancyColumns.FIELDS),
 
@@ -67,19 +68,25 @@ class GetMatchTransformer(dbAdapter: DataBaseAdapter,
         x => x.getField(VacancyColumns.LEVEL).isNotNull
       ).as(VacancyColumns.LANGUAGES),
 
-      functions.transform(
-        col("display_locations"),
-        loc => struct(
-          loc.getField("city").as(VacancyColumns.LOCATION),
-          loc.getField("country").as(VacancyColumns.COUNTRY)
-        )
-      ).as(VacancyColumns.LOCATIONS),
-
-      flatten(
+      when(size(col("display_locations")) > 0,
         functions.transform(
-          col("stack"),
-          stack_item => split(trim(stack_item), "\\s+/\\s+")
+          col("display_locations"),
+          loc => struct(
+            loc.getField("city").as(VacancyColumns.LOCATION),
+            loc.getField("country").as(VacancyColumns.COUNTRY)
+          )
         )
+      ).otherwise(newLocations).as(VacancyColumns.LOCATIONS),
+
+      when(size(col("stack")) > 0,
+        flatten(
+          functions.transform(
+            col("stack"),
+            stack_item => split(trim(stack_item), "\\s+/\\s+")
+          )
+        )
+      ).otherwise(
+        filter(functions.transform(col("skills_objects"), s => trim(s.getField("name"))), s => length(s) > 0)
       ).as(VacancyColumns.SKILLS)
     ).as[Vacancy]
   }
@@ -103,6 +110,48 @@ class GetMatchTransformer(dbAdapter: DataBaseAdapter,
 }
 
 object GetMatchTransformer {
+
+  // С весны 2026 навыки в skills_objects, локации и формат в location_requirements, старые поля читаются если заполнены.
+
+  /** "Весь мир" и "Worldwide" не считаем страной или городом. */
+  private def blankToNull(c: Column): Column = {
+    val t = trim(c)
+    when(
+      t === "" || lower(t) === "весь мир" || lower(t) === "worldwide" || lower(t) === "мир",
+      lit(null).cast(StringType)
+    ).otherwise(t)
+  }
+
+  /** Локации из location_requirements без пустых значений. */
+  private def newLocations: Column = array_distinct(
+    filter(
+      functions.transform(
+        col("location_requirements"),
+        loc => struct(
+          blankToNull(loc.getField("city")).as(VacancyColumns.LOCATION),
+          blankToNull(loc.getField("country")).as(VacancyColumns.COUNTRY)
+        )
+      ),
+      l => l.getField(VacancyColumns.LOCATION).isNotNull || l.getField(VacancyColumns.COUNTRY).isNotNull
+    )
+  )
+
+  /** Формат работы из location_requirements; relocation_company пропускаем. */
+  private def newSchedules: Column = coalesce(array_distinct(
+    filter(
+      functions.transform(
+        col("location_requirements"),
+        loc => {
+          val f = loc.getField("format")
+          when(f === "remote", lit("Удалённо"))
+            .when(f === "office", lit("На месте работодателя"))
+            .when(f === "hybrid", lit("Гибрид"))
+            .otherwise(lit(null).cast(StringType))
+        }
+      ),
+      x => x.isNotNull
+    )
+  ), typedLit(Seq.empty[String]))
 
   private lazy val currencyMap = Map(
     "€" -> "EUR",
@@ -133,6 +182,14 @@ object GetMatchTransformer {
     StructField("display_locations", ArrayType(StructType(Seq(
       StructField("city", StringType),
       StructField("country", StringType)
+    )))),
+    StructField("skills_objects", ArrayType(StructType(Seq(
+      StructField("name", StringType)
+    )))),
+    StructField("location_requirements", ArrayType(StructType(Seq(
+      StructField("city", StringType),
+      StructField("country", StringType),
+      StructField("format", StringType)
     ))))
 
   ))

@@ -4,7 +4,7 @@ import org.example.core.adapter.database.impl.postgres.PostgresAdapter
 import org.example.core.adapter.storage.impl.hdfs.HDFSAdapter
 import org.example.core.adapter.web.impl.sttp.STTPAdapter
 import org.example.core.config.model.structures.SparkConf
-import org.example.core.etl.ETLUService
+import org.example.core.etl.{ETLUService, UpdatePolicy}
 import org.example.core.util.SparkJob
 import org.example.habrcareer.config.{HabrArgsLoader, HabrFileLoader}
 import org.example.habrcareer.implement.{HabrExtractor, HabrTransformer}
@@ -44,7 +44,7 @@ object HabrCareerMain extends App with SparkJob {
     argsConfig.common.etlPart,
     extractor = extractor,
     transformer = transformer,
-    updateLimit = Some(fileConfig.common.updateLimit),
+    update = Some(UpdatePolicy.CheckLiveness(fileConfig.common.updateLimit)),
     platformName = fileConfig.structures.fsConf.platform
   )
 }

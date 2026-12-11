@@ -64,7 +64,8 @@ class FinderExtractor(
       val body = webService.readBody(FinderExtractor.vacancyURL(_apiBaseUrl, id))
         .getOrElse("""{"status": "pupu"}""")
 
-      """\s*"status": "active"\s*""".r.findFirstMatchIn(body) match {
+      // API отдаёт "status":"active" без пробела после двоеточия.
+      """\s*"status"\s*:\s*"active"\s*""".r.findFirstMatchIn(body) match {
         case Some(_) => None
         case None => Some(id)
       }

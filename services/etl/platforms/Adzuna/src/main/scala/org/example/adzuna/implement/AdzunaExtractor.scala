@@ -26,8 +26,7 @@ class AdzunaExtractor(
       .repartition(rawPartition)
   }
 
-  override def filterActiveVacancies(spark: SparkSession, activeIds: Dataset[String], webService: WebAdapter): Dataset[String] =
-    activeIds
+  // Проверить вакансию по одной нельзя: площадка закрывает по возрасту (UpdatePolicy.ExpireAfter).
 }
 
 object AdzunaExtractor {

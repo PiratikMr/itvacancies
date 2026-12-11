@@ -5,7 +5,7 @@ import org.example.core.adapter.database.impl.postgres.PostgresAdapter
 import org.example.core.adapter.storage.impl.hdfs.HDFSAdapter
 import org.example.core.adapter.web.impl.sttp.STTPAdapter
 import org.example.core.config.model.structures.SparkConf
-import org.example.core.etl.ETLUService
+import org.example.core.etl.{ETLUService, UpdatePolicy}
 import org.example.core.util.SparkJob
 import org.example.headhunter.config.{FolderNames, HHArgsLoader, HHFileLoader}
 import org.example.headhunter.implement.{HHExtractor, HHTransformer}
@@ -69,7 +69,7 @@ object HeadHunterMain extends App with SparkJob /*with LazyLogging*/ {
     argsConfig.common.etlPart,
     extractor = extractor,
     transformer = new HHTransformer(areas, dbService, fileConfig.structures.fuzzyMatcherConf),
-    updateLimit = Some(fileConfig.common.updateLimit),
+    update = Some(UpdatePolicy.CheckLiveness(fileConfig.common.updateLimit)),
     platformName = fileConfig.structures.fsConf.platform
   )
 }
