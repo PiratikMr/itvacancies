@@ -153,6 +153,10 @@ docker compose --profile tools up -d --build nlp                          # ес
 
 После первого прогона DAG в `normalization_run` появляется запись о запуске, а у новых строк `match_log_*` заполнены `method` и `run_id`.
 
+### Дампы PostgreSQL
+
+Включите `Backup_database` в Airflow. Ежедневно в 05:00 по Новосибирску DAG сохраняет данные схемы public в `gdrive:ASH/postgres/itvacancies_data_YYYY-MM-DD.sql.gz`. Для восстановления сначала примените миграции Flyway. После сверки MD5 на Google Drive остаются три последних даты. Параметры задаются в `Dags.BackupDB` файла `conf/dags/common.conf`. Локальный файл временный.
+
 ### Проверка после развёртывания
 
 ```bash
