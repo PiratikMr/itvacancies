@@ -72,7 +72,7 @@ services:
       AIRFLOW__WEBSERVER__COOKIE_SECURE: "True"
       AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "False"
     container_name: ${HOST_AIRFLOW_WEBSERVER}
-    mem_limit: 768m
+    mem_limit: 1280m
     ports:
       - "127.0.0.1:${PORT_AIRFLOW}:8080"
     healthcheck:
